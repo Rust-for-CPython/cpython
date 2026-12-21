@@ -10,6 +10,11 @@ _testrustapi = import_helper.import_module('_testrustapi')
 
 
 class ThreadContextTests(unittest.TestCase):
+    def test_thread_context(self):
+        # Use a fresh interpreter for exact guard counts and Rust panic tests.
+        code = 'import _testrustapi; _testrustapi.test_thread_context()'
+        assert_python_ok('-c', code)
+
     def test_nested_callback(self):
         interpreters = import_helper.import_module('concurrent.interpreters')
         current = interpreters.get_current().id
