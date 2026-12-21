@@ -1,3 +1,4 @@
+import sys
 import unittest
 from textwrap import dedent
 
@@ -112,6 +113,43 @@ class ThreadContextTests(unittest.TestCase):
         code = 'import _testrustapi; _testrustapi.test_register_late_entry()'
         _, out, _ = assert_python_ok('-S', '-c', code)
         self.assertEqual(out.splitlines(), [b'entry denied'])
+
+    @support.requires_fork()
+    @unittest.skipUnless(sys.platform == 'linux', 'requires Linux')
+    def test_fork(self):
+        # The child must be able to clear the vanished worker's protected
+        # state. Exit before finalization waits on inherited PEP 788 guards.
+        code = dedent("""
+            import os
+            import threading
+            import warnings
+            from _testrustapi import test_thread_callback
+            from test import support
+            from test.support import threading_helper
+
+            ready = threading.Event()
+            resume = threading.Event()
+
+            def wait(_):
+                ready.set()
+                resume.wait()
+
+            def fork(_):
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore', DeprecationWarning)
+                    pid = os.fork()
+                if pid == 0:
+                    os._exit(0)
+                support.wait_process(pid, exitcode=0)
+
+            worker = threading.Thread(target=test_thread_callback,
+                                      args=(wait,))
+            with threading_helper.start_threads([worker], unlock=resume.set):
+                if not ready.wait(support.SHORT_TIMEOUT):
+                    raise AssertionError("worker did not enter Rust")
+                test_thread_callback(fork)
+        """)
+        assert_python_ok('-c', code)
 
     def test_forbidden_transitions(self):
         cases = {
