@@ -1,5 +1,6 @@
 //! Thread context tests exposed through _testrustapi.
 
+use std::ffi::CStr;
 use std::ffi::c_longlong;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
@@ -26,6 +27,12 @@ pub(super) static METHODS: &[ffi::PyMethodDef] = &[
         ffi::METH_NOARGS,
         test_thread_context,
         c"Check thread state, guard counts, and recovery from Rust panics.",
+    ),
+    method(
+        c"test_forbidden_transition",
+        ffi::METH_O,
+        test_forbidden_transition,
+        c"Attempt a forbidden transition. Run only in a subprocess.",
     ),
     ffi::PyMethodDef::zeroed(),
 ];
@@ -213,6 +220,106 @@ fn test_nested_error(ctx: &mut ThreadContext<'_>) {
     unsafe {
         assert!(ffi::PyErr_Occurred() == ffi::PyExc_ValueError);
         ctx.interop(|| ffi::PyErr_Clear());
+    }
+}
+
+/// # Safety
+/// The caller must satisfy the [Python method contract](super) for `METH_O`.
+unsafe extern "C" fn test_forbidden_transition(
+    _module: *mut ffi::PyObject,
+    case: *mut ffi::PyObject,
+) -> *mut ffi::PyObject {
+    // SAFETY: The argument is a live borrowed object. This getter checks
+    // its type and rejects embedded NULs before we dispatch a fatal test.
+    let name = unsafe { ffi::_PyUnicode_AsUTF8NoNUL(case) };
+    if name.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: The argument keeps one immutable UTF-8 buffer live through
+    // this call. It is readable through its trailing NUL, whose offset is
+    // a nonnegative Py_ssize_t and therefore fits in isize.
+    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
+    // SAFETY: This method is attached and permits reentry. The in-tree
+    // runtime enforces the Rust transition checks. Raise ValueError if
+    // the transition returns.
+    unsafe {
+        run_with_context(|ctx| {
+            attempt_forbidden_transition(ctx, name);
+            // Every recognized case should have terminated the process.
+            ctx.interop(|| {
+                ffi::PyErr_SetString(
+                    ffi::PyExc_ValueError,
+                    c"unknown or permitted transition".as_ptr(),
+                );
+                ptr::null_mut()
+            })
+        })
+    }
+}
+
+/// # Safety
+/// The caller must use the in-tree runtime with the Rust transition checks
+/// in pycore_pystate.h enabled. Recognized cases deliberately cause fatal
+/// errors and must run in a subprocess.
+unsafe fn attempt_forbidden_transition(ctx: &mut ThreadContext<'_>, case: &[u8]) {
+    // SAFETY: Python/ceval_gil.c retains the stable ABI declaration
+    // PyAPI_FUNC(void) PyEval_ReleaseLock(void).
+    unsafe extern "C" {
+        fn PyEval_ReleaseLock();
+    }
+
+    match case {
+        // SAFETY: GetEntryMode rejects reentry on this attached state
+        // before acquiring a guard or invoking the callback.
+        b"nested" => unsafe { with_current(|_| ()) }.unwrap(),
+        // SAFETY: Detach rejects an available context before detaching.
+        b"detach" => unsafe {
+            ffi::PyEval_SaveThread();
+        },
+        // SAFETY: The availability check precedes any pending callback.
+        b"pending" => unsafe {
+            ffi::Py_MakePendingCalls();
+        },
+        // SAFETY: The suspended context still protects the attached state
+        // and Clear checks for protection before touching its contents.
+        b"clear" => ctx.interop(|| unsafe { ffi::PyThreadState_Clear(current()) }),
+        b"delete" => {
+            let state = current();
+            // SAFETY: Delete rejects the protected, detached state before
+            // assuming that it has been cleared.
+            ctx.detach(|| unsafe { ffi::PyThreadState_Delete(state) });
+        }
+        b"restore" => {
+            // SAFETY: Interop leaves the state attached. Resume checks for
+            // a missing attachment before making the context available.
+            ctx.interop(|| unsafe { ffi::PyEval_SaveThread() });
+        }
+        // SAFETY: SetAvailable rejects a duplicate resume on this state.
+        b"resume-twice" => unsafe { ffi::_PyRustContext_SetAvailable(current(), true) },
+        // SAFETY: ReleaseLock rejects an available context before unlocking.
+        b"release-lock" => unsafe { PyEval_ReleaseLock() },
+        // SAFETY: Interop starts attached. If the GIL is enabled, resume
+        // checks that we still hold it even if the state is unchanged.
+        b"gil" => ctx.interop(|| unsafe { PyEval_ReleaseLock() }),
+        b"wrong-state" | b"clear-outer" => ctx.interop(|| {
+            let clear_outer = case == b"clear-outer";
+            if clear_outer {
+                // SAFETY: Interop permits nested entry on the attached state.
+                unsafe { with_current(|_| ()) }.unwrap();
+            }
+            // SAFETY: Swap attaches a new state for this interpreter.
+            // The outer state remains protected after nested entry exits.
+            // Clear rejects the protected state and resume rejects the swap.
+            unsafe {
+                let other = ffi::PyThreadState_New(ffi::PyInterpreterState_Get());
+                assert!(!other.is_null());
+                let outer = ffi::PyThreadState_Swap(other);
+                if clear_outer {
+                    ffi::PyThreadState_Clear(outer);
+                }
+            }
+        }),
+        _ => {}
     }
 }
 

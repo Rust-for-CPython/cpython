@@ -3,7 +3,7 @@ from textwrap import dedent
 
 from test import support
 from test.support import import_helper
-from test.support.script_helper import assert_python_ok
+from test.support.script_helper import assert_python_failure, assert_python_ok
 
 
 _testrustapi = import_helper.import_module('_testrustapi')
@@ -69,6 +69,38 @@ class ThreadContextTests(unittest.TestCase):
         result = _testrustapi.test_thread_callback(
             lambda _: interp.call(_testrustapi.test_thread_callback, int))
         self.assertEqual(result, interp.id)
+
+    def test_forbidden_transitions(self):
+        cases = {
+            'nested': b'cannot enter Rust while a ThreadContext is available',
+            'detach': b'cannot detach while a Rust ThreadContext is available',
+            'pending': (b'cannot run pending calls while a Rust ThreadContext '
+                        b'is available'),
+            'clear': b'thread state protected by Rust',
+            'delete': b'thread state protected by Rust',
+            'restore': b'ThreadContext was not restored',
+            'gil': b'ThreadContext requires the GIL',
+            'resume-twice': b'invalid Rust ThreadContext transition',
+            'release-lock': (b'cannot release the GIL from a Rust callback '
+                             b'without first suspending its ThreadContext'),
+            'wrong-state': b'ThreadContext was not restored',
+            'clear-outer': b'thread state protected by Rust',
+        }
+        for case, message in cases.items():
+            with self.subTest(case=case):
+                code = dedent(f"""
+                    import _testrustapi
+                    from test import support
+
+                    with support.SuppressCrashReport():
+                        _testrustapi.test_forbidden_transition({case!r})
+                """)
+                args = []
+                if case in ('gil', 'release-lock') and support.Py_GIL_DISABLED:
+                    args = ['-X', 'gil=1']
+                _, _, err = assert_python_failure(*args, '-c', code)
+                self.assertIn(b'Fatal Python error:', err)
+                self.assertIn(message, err)
 
 
 if __name__ == '__main__':
