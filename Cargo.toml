@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "Modules/_testrustapi",
     "Modules/cpython-api", "Modules/cpython-build-helper", "Modules/cpython-rust-staticlib",
     "Modules/cpython-sys"
 ]

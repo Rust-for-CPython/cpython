@@ -5,6 +5,10 @@ edition = "2024"
 rust-version.workspace = true
 publish = false
 
+[features]
+# Enabled only for running Rust API tests
+_testrustapi = []
+
 [dependencies]
 cpython-sys = { path = "../cpython-sys" }
 

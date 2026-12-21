@@ -57,6 +57,8 @@ pub const _Py_STATIC_IMMORTAL_INITIAL_REFCNT: Py_ssize_t =
 #[cfg(not(target_pointer_width = "64"))]
 pub const _Py_STATIC_IMMORTAL_INITIAL_REFCNT: Py_ssize_t = (7u32 << 28) as Py_ssize_t;
 
+// C stores the callback as a PyCFunction. The active signature must agree
+// with ml_flags. build.rs retains bindgen's layout checks for PyMethodDef.
 #[repr(C)]
 pub union PyMethodDefFuncPointer {
     pub PyCFunction: unsafe extern "C" fn(slf: *mut PyObject, args: *mut PyObject) -> *mut PyObject,
@@ -107,16 +109,22 @@ impl PyMethodDef {
     }
 }
 
-// TODO: this is pretty unsafe, we should probably wrap this in a nicer
-// abstraction
+// SAFETY: Sharing the record gives no safe access to the pointees or
+// callback. Reading a union member or dereferencing a pointer is unsafe.
 unsafe impl Sync for PyMethodDef {}
+// SAFETY: The record owns no resources. Moving or dropping it on another
+// thread neither accesses the pointees nor invokes the callback.
 unsafe impl Send for PyMethodDef {}
 
 #[cfg(py_gil_disabled)]
-pub const PyObject_HEAD_INIT: PyObject = {
-    let mut obj: _object = unsafe { std::mem::MaybeUninit::zeroed().assume_init() };
-    obj.ob_flags = _Py_STATICALLY_ALLOCATED_FLAG as _;
-    obj
+pub const PyObject_HEAD_INIT: PyObject = _object {
+    ob_tid: 0,
+    ob_flags: _Py_STATICALLY_ALLOCATED_FLAG as _,
+    ob_mutex: PyMutex { _bits: 0 },
+    ob_gc_bits: 0,
+    ob_ref_local: _Py_IMMORTAL_REFCNT_LOCAL,
+    ob_ref_shared: 0,
+    ob_type: std::ptr::null_mut(),
 };
 
 #[cfg(all(not(py_gil_disabled), target_pointer_width = "64"))]
@@ -141,4 +149,13 @@ pub const PyModuleDef_HEAD_INIT: PyModuleDef_Base = PyModuleDef_Base {
     m_init: None,
     m_index: 0,
     m_copy: std::ptr::null_mut(),
+};
+
+// Module definitions are statically allocated and shared across interpreters.
+#[cfg(py_gil_disabled)]
+const _: () = {
+    let base = PyModuleDef_HEAD_INIT.ob_base;
+    assert!(base.ob_flags == _Py_STATICALLY_ALLOCATED_FLAG as u16);
+    assert!(base.ob_ref_local == _Py_IMMORTAL_REFCNT_LOCAL);
+    assert!(base.ob_ref_shared == 0);
 };

@@ -3413,7 +3413,7 @@ clean-jit-stencils:
 clean-rust:
 	@if test '$(CARGO)' != 'no'; then \
 		echo Running cargo clean...; \
-		$(CARGO) clean; \
+		CARGO_TARGET_DIR=$(abs_builddir)/target $(CARGO) clean --manifest-path $(srcdir)/Cargo.toml; \
 	fi
 
 .PHONY: clean
