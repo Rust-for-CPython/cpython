@@ -184,6 +184,7 @@
 
 # Some testing modules MUST be built as shared libraries.
 *shared*
+@MODULE__TESTRUSTAPI_TRUE@_testrustapi _testrustapi/Cargo.toml _testrustapi/src/lib.rs
 @MODULE__TESTIMPORTMULTIPLE_TRUE@_testimportmultiple _testimportmultiple.c
 @MODULE__TESTMULTIPHASE_TRUE@_testmultiphase _testmultiphase.c
 @MODULE__TESTSINGLEPHASE_TRUE@_testsinglephase _testsinglephase.c
