@@ -39,6 +39,11 @@ typedef struct _PyThreadStateImpl {
     // thread state during runtime finalization.
     Py_ssize_t refcount;
 
+#ifdef _PY_WITH_RUST
+    // Active Rust entries, including suspended ones. Checked across threads.
+    Py_ssize_t rust_contexts;
+#endif
+
     // These are addresses, but we need to convert to ints to avoid UB.
     uintptr_t c_stack_top;
     uintptr_t c_stack_soft_limit;

@@ -344,8 +344,7 @@ _PyParkingLot_Park(const void *addr, const void *expected, size_t size,
     if (detach) {
         tstate = _PyThreadState_GET();
         if (tstate && _PyThreadState_IsAttached(tstate)) {
-            // Only detach if we are attached
-            PyEval_ReleaseThread(tstate);
+            _PyThreadState_DetachForPark(tstate);
         }
         else {
             tstate = NULL;
