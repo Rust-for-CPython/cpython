@@ -1,7 +1,10 @@
 //! Thread context tests exposed through _testrustapi.
 
 use std::ffi::CStr;
+use std::ffi::c_int;
 use std::ffi::c_longlong;
+use std::ffi::c_void;
+use std::io::Write as _;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::panic::resume_unwind;
@@ -33,6 +36,18 @@ pub(super) static METHODS: &[ffi::PyMethodDef] = &[
         ffi::METH_O,
         test_forbidden_transition,
         c"Attempt a forbidden transition. Run only in a subprocess.",
+    ),
+    method(
+        c"test_register_cleanup",
+        ffi::METH_NOARGS,
+        test_register_cleanup,
+        c"Check Rust entry at interpreter shutdown and print the interpreter ID.",
+    ),
+    method(
+        c"test_register_late_entry",
+        ffi::METH_NOARGS,
+        test_register_late_entry,
+        c"Check that with_current refuses entry when sys.__dict__ is released.",
     ),
     ffi::PyMethodDef::zeroed(),
 ];
@@ -321,6 +336,106 @@ unsafe fn attempt_forbidden_transition(ctx: &mut ThreadContext<'_>, case: &[u8])
         }),
         _ => {}
     }
+}
+
+/// # Safety
+/// The caller must satisfy the [Python method contract](super) for `METH_NOARGS`.
+unsafe extern "C" fn test_register_cleanup(
+    _module: *mut ffi::PyObject,
+    _args: *mut ffi::PyObject,
+) -> *mut ffi::PyObject {
+    // SAFETY: The current interpreter is attached. It retains the static
+    // callback and null data until _PyAtExit_Fini invokes it synchronously
+    // on the finalizing state. Py_GetConstant returns a new reference.
+    unsafe {
+        let interp = ffi::PyInterpreterState_Get();
+        if ffi::PyUnstable_AtExit(interp, Some(test_cleanup), ptr::null_mut()) < 0 {
+            return ptr::null_mut();
+        }
+        ffi::Py_GetConstant(ffi::Py_CONSTANT_NONE)
+    }
+}
+
+/// # Safety
+/// The finalizer must call this synchronously with its state attached while
+/// `_PyRustContext_GetEntryMode` permits cleanup. The data pointer is ignored.
+unsafe extern "C" fn test_cleanup(_data: *mut c_void) {
+    let state = current();
+    let callback = |ctx: &mut ThreadContext<'_>| {
+        let nested = ctx.interop(|| {
+            // SAFETY: The finalizing state is attached and the outer
+            // context is suspended for the duration of the nested call.
+            unsafe { with_current(|inner| inner.interpreter_id()) }
+        });
+        assert_eq!(nested, Ok(ctx.interpreter_id()));
+        assert!(ctx.detach(|| current().is_null()));
+        assert_eq!(current(), state);
+        ctx.interpreter_id()
+    };
+    let result = catch_unwind(|| {
+        // SAFETY: The finalizer keeps its attached state and interpreter
+        // live until we return. Cleanup needs no ensure token or guard.
+        unsafe {
+            assert_eq!(
+                ffi::_PyRustContext_GetEntryMode(state),
+                ffi::_Py_RUST_ENTRY_CLEANUP
+            );
+            with_current(callback)
+        }
+    });
+    // Python's streams may already have been cleared. Report success through
+    // the subprocess's stdout only after the context has been released.
+    if let Ok(Ok(id)) = result {
+        let _ = writeln!(std::io::stdout(), "cleanup {id}");
+    }
+}
+
+/// # Safety
+/// The caller must satisfy the [Python method contract](super) for `METH_NOARGS`.
+unsafe extern "C" fn test_register_late_entry(
+    _module: *mut ffi::PyObject,
+    _args: *mut ffi::PyObject,
+) -> *mut ffi::PyObject {
+    // SAFETY: The public API asks callers to serialize watcher registration.
+    // This in-tree test relies on watcher_mutex in Objects/dictobject.c
+    // to serialize AddWatcher and ClearWatcher in free-threaded builds.
+    // The attached interpreter owns sysdict. Watch sets the watcher bit
+    // without retaining the dict. The callback is static. On failure clear
+    // only our registration. On success return a new reference to None.
+    unsafe {
+        let watcher = ffi::PyDict_AddWatcher(Some(test_late_entry));
+        if watcher < 0 {
+            return ptr::null_mut();
+        }
+        if ffi::PyDict_Watch(watcher, (*ffi::PyInterpreterState_Get()).sysdict) < 0 {
+            ffi::PyDict_ClearWatcher(watcher);
+            return ptr::null_mut();
+        }
+        ffi::Py_GetConstant(ffi::Py_CONSTANT_NONE)
+    }
+}
+
+/// # Safety
+/// CPython must invoke this watcher on the attached interpreter's sysdict.
+/// It ignores the borrowed arguments and preserves any pending exception.
+unsafe extern "C" fn test_late_entry(
+    event: ffi::PyDict_WatchEvent,
+    _dict: *mut ffi::PyObject,
+    _key: *mut ffi::PyObject,
+    _value: *mut ffi::PyObject,
+) -> c_int {
+    if event == ffi::PyDict_WatchEvent_PyDict_EVENT_DEALLOCATED {
+        let mut called = false;
+        // SAFETY: interpreter_clear's Py_CLEAR reset sysdict before the
+        // deallocation notification. _PyRustContext_GetEntryMode must deny
+        // entry on this attached finalizer. This path runs no Python code,
+        // touches no dict contents and leaves the exception indicator alone.
+        let result = unsafe { with_current(|_| called = true) };
+        if result == Err(EntryError::Finalizing) && !called {
+            let _ = writeln!(std::io::stdout(), "entry denied");
+        }
+    }
+    0
 }
 
 /// # Safety-usable invariant

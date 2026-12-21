@@ -70,6 +70,49 @@ class ThreadContextTests(unittest.TestCase):
             lambda _: interp.call(_testrustapi.test_thread_callback, int))
         self.assertEqual(result, interp.id)
 
+    def test_subinterpreter_finalization(self):
+        import_helper.import_module('concurrent.interpreters')
+        code = dedent("""
+            from concurrent import interpreters
+
+            interp = interpreters.create()
+            print(interp.id, flush=True)
+            interp.exec(
+                "import _testrustapi; _testrustapi.test_register_cleanup()"
+            )
+            interp.close()
+        """)
+        _, out, _ = assert_python_ok('-c', code)
+        interp_id, cleanup = out.splitlines()
+        self.assertEqual(cleanup, b'cleanup ' + interp_id)
+
+    def test_finalization(self):
+        # Python atexit callbacks run before sys.is_finalizing() becomes true.
+        code = dedent("""
+            import sys
+            from _testrustapi import test_register_cleanup
+            from _testrustapi import test_thread_callback
+
+            class AtExit:
+                run = test_thread_callback
+                is_finalizing = sys.is_finalizing
+
+                def __del__(self):
+                    print(self.run(lambda _: self.is_finalizing()), flush=True)
+
+            ref = AtExit()
+            test_register_cleanup()
+        """)
+        _, out, _ = assert_python_ok('-c', code)
+        self.assertCountEqual(out.splitlines(), [b'True', b'cleanup 0'])
+
+    def test_with_current_after_cleanup(self):
+        # The finalizer is still attached when it releases sys.__dict__,
+        # but it is too late to give a callback a ThreadContext.
+        code = 'import _testrustapi; _testrustapi.test_register_late_entry()'
+        _, out, _ = assert_python_ok('-S', '-c', code)
+        self.assertEqual(out.splitlines(), [b'entry denied'])
+
     def test_forbidden_transitions(self):
         cases = {
             'nested': b'cannot enter Rust while a ThreadContext is available',
