@@ -57,6 +57,8 @@ pub const _Py_STATIC_IMMORTAL_INITIAL_REFCNT: Py_ssize_t =
 #[cfg(not(target_pointer_width = "64"))]
 pub const _Py_STATIC_IMMORTAL_INITIAL_REFCNT: Py_ssize_t = (7u32 << 28) as Py_ssize_t;
 
+// C stores the callback as a PyCFunction. The active signature must agree
+// with ml_flags. build.rs retains bindgen's layout checks for PyMethodDef.
 #[repr(C)]
 pub union PyMethodDefFuncPointer {
     pub PyCFunction: unsafe extern "C" fn(slf: *mut PyObject, args: *mut PyObject) -> *mut PyObject,
@@ -107,9 +109,11 @@ impl PyMethodDef {
     }
 }
 
-// TODO: this is pretty unsafe, we should probably wrap this in a nicer
-// abstraction
+// SAFETY: Sharing the record gives no safe access to the pointees or
+// callback. Reading a union member or dereferencing a pointer is unsafe.
 unsafe impl Sync for PyMethodDef {}
+// SAFETY: The record owns no resources. Moving or dropping it on another
+// thread neither accesses the pointees nor invokes the callback.
 unsafe impl Send for PyMethodDef {}
 
 #[cfg(py_gil_disabled)]
