@@ -113,10 +113,14 @@ unsafe impl Sync for PyMethodDef {}
 unsafe impl Send for PyMethodDef {}
 
 #[cfg(py_gil_disabled)]
-pub const PyObject_HEAD_INIT: PyObject = {
-    let mut obj: _object = unsafe { std::mem::MaybeUninit::zeroed().assume_init() };
-    obj.ob_flags = _Py_STATICALLY_ALLOCATED_FLAG as _;
-    obj
+pub const PyObject_HEAD_INIT: PyObject = _object {
+    ob_tid: 0,
+    ob_flags: _Py_STATICALLY_ALLOCATED_FLAG as _,
+    ob_mutex: PyMutex { _bits: 0 },
+    ob_gc_bits: 0,
+    ob_ref_local: _Py_IMMORTAL_REFCNT_LOCAL,
+    ob_ref_shared: 0,
+    ob_type: std::ptr::null_mut(),
 };
 
 #[cfg(all(not(py_gil_disabled), target_pointer_width = "64"))]
@@ -141,4 +145,13 @@ pub const PyModuleDef_HEAD_INIT: PyModuleDef_Base = PyModuleDef_Base {
     m_init: None,
     m_index: 0,
     m_copy: std::ptr::null_mut(),
+};
+
+// Module definitions are statically allocated and shared across interpreters.
+#[cfg(py_gil_disabled)]
+const _: () = {
+    let base = PyModuleDef_HEAD_INIT.ob_base;
+    assert!(base.ob_flags == _Py_STATICALLY_ALLOCATED_FLAG as u16);
+    assert!(base.ob_ref_local == _Py_IMMORTAL_REFCNT_LOCAL);
+    assert!(base.ob_ref_shared == 0);
 };
