@@ -9,3 +9,6 @@ rust-version.workspace = true
 [lib]
 name = "cpython_rust_staticlib"
 crate-type = ["staticlib"]
+
+[lints]
+workspace = true
