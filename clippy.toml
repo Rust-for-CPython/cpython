@@ -1,0 +1,7 @@
+doc-valid-idents = ["CPython", ".."]
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+disallowed-methods = [
+    { path = "core::mem::transmute", reason = "transmute is very hard to use correctly, prefer a typed cast or conversion, and justify any remaining use with #[expect(clippy::disallowed_methods)]" },
+]
