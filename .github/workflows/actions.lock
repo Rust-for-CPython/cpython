@@ -73,7 +73,7 @@ workflows:
         - 'dtolnay/rust-toolchain@master'
     '.github/workflows/reusable-windows.yml':
         - 'actions/checkout@v7.0.1'
-        - 'dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31'
+        - 'dtolnay/rust-toolchain@master'
     '.github/workflows/stale.yml':
         - 'actions/stale@v11.0.0'
     '.github/workflows/tail-call.yml':
@@ -145,11 +145,6 @@ dependencies:
         commit: 'sha1-77d09f3df1e8da344d8403cf8631af8977938b4c'
         owner_id: 54038801
         repo_id: 1113975359
-    'dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31':
-        ref: 'v1'
-        commit: 'sha1-d915a31d3cb64096b97269d1c7dd6373c82e7d31'
-        owner_id: 1940490
-        repo_id: 260749683
     'dtolnay/rust-toolchain@master':
         ref: 'master'
         commit: 'sha1-d915a31d3cb64096b97269d1c7dd6373c82e7d31'
