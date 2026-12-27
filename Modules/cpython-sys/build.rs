@@ -288,15 +288,22 @@ fn generate_c_api_bindings(
         .allowlist_function("_?Py.*")
         .allowlist_type("_?Py.*")
         .allowlist_var("_?Py.*")
-        .blocklist_type("^PyMethodDef$")
         .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
         .generate()
         .expect("Unable to generate bindings");
 
+    let mut file = syn::parse_file(&bindings.to_string()).expect("bindgen emitted invalid Rust");
+
+    // Keep bindgen's compile-time size, alignment, and field offset checks
+    // for our handwritten PyMethodDef. Blocklisting it would skip them too.
+    file.items
+        .retain(|item| !matches!(item, syn::Item::Struct(item) if item.ident == "PyMethodDef"));
+
     let dll_name = python_dll_name(srcdir, env_var_is_truthy("PY_DEBUG"), gil_disabled);
-    let bindings = patch_windows_imported_pointer_globals(bindings.to_string(), &dll_name);
+    patch_windows_imported_pointer_globals(&mut file, &dll_name);
 
     // Write the bindings to the $OUT_DIR/c_api.rs file.
+    let bindings = prettyplease::unparse(&file);
     std::fs::write(out_path.join("c_api.rs"), bindings).expect("Couldn't write bindings!");
 }
 
@@ -332,7 +339,7 @@ fn extract_define_int(contents: &str, name: &str) -> u32 {
     panic!("could not find #define {name} in patchlevel.h");
 }
 
-fn patch_windows_imported_pointer_globals(bindings: String, dll_name: &str) -> String {
+fn patch_windows_imported_pointer_globals(file: &mut syn::File, dll_name: &str) {
     // On Windows/MSVC, exported data is imported through a synthetic
     // "__imp_<symbol>" pointer in the import address table (IAT).  A plain
     // `extern { pub static X: *mut T; }` linked via import library fails for
@@ -346,10 +353,8 @@ fn patch_windows_imported_pointer_globals(bindings: String, dll_name: &str) -> S
     // The fix: annotate pointer-valued extern statics with `raw-dylib` on
     // Windows so Rust generates the import thunk itself and handles the IAT
     // indirection correctly — two loads, matching `__declspec(dllimport)`.
-    let mut file = syn::parse_file(&bindings).expect("bindgen emitted invalid Rust");
-
-    // Bindgen generates a single extern block per symbol, so we can iterate over all items
-    // and patch the pointer-valued statics.
+    //
+    // Bindgen generates a single extern block per symbol.
     for item in &mut file.items {
         let syn::Item::ForeignMod(foreign_mod) = item else {
             continue;
@@ -364,8 +369,6 @@ fn patch_windows_imported_pointer_globals(bindings: String, dll_name: &str) -> S
             #[cfg_attr(windows, link(name = #dll_name, kind = "raw-dylib"))]
         ));
     }
-
-    prettyplease::unparse(&file)
 }
 
 fn add_target_clang_args(

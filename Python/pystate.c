@@ -114,6 +114,89 @@ _PyThreadState_GetCurrent(void)
     return current_fast_get();
 }
 
+#ifdef _PY_WITH_RUST
+// Only the current OS thread reads or writes this flag. Suspending a Rust
+// context clears it even if the Python thread state stays attached.
+static _Py_thread_local bool rust_context_available;
+
+bool
+_PyRustContext_IsAvailable(void)
+{
+    return rust_context_available;
+}
+
+int
+_PyRustContext_GetEntryMode(PyThreadState *tstate)
+{
+    assert(tstate == current_fast_get());
+    // Check before guard acquisition, which may invoke allocator hooks.
+    if (_PyRustContext_IsAvailable()) {
+        Py_FatalError("cannot enter Rust while a ThreadContext is available");
+    }
+    PyInterpreterState *interp = tstate->interp;
+    PyThreadState *finalizer = _PyInterpreterState_GetFinalizing(interp);
+
+    if (finalizer == NULL) {
+        return _Py_RUST_ENTRY_GUARDED;
+    }
+    // Synchronous callbacks on the finalizing state can run until
+    // interpreter_clear() releases sysdict before the common constants.
+    if (finalizer == tstate && interp->sysdict != NULL) {
+        return _Py_RUST_ENTRY_CLEANUP;
+    }
+    return _Py_RUST_ENTRY_DENIED;
+}
+
+void
+_PyRustContext_SetAvailable(PyThreadState *tstate, bool available)
+{
+    if (current_fast_get() != tstate || !_PyThreadState_IsAttached(tstate)) {
+        Py_FatalError("Rust ThreadContext was not restored");
+    }
+    // The legacy PyEval_ReleaseLock() keeps the current state in TLS.
+    int gil_enabled = 1;
+#ifdef Py_GIL_DISABLED
+    gil_enabled = _PyEval_IsGILEnabled(tstate);
+#endif
+    if (gil_enabled && !tstate->holds_gil) {
+        Py_FatalError("Rust ThreadContext requires the GIL");
+    }
+    if (rust_context_available == available) {
+        Py_FatalError("invalid Rust ThreadContext transition");
+    }
+    rust_context_available = available;
+}
+
+void
+_PyRustContext_Enter(PyThreadState *tstate)
+{
+    _PyThreadStateImpl *state = (_PyThreadStateImpl *)tstate;
+
+    _Py_atomic_add_ssize(&state->rust_contexts, 1);
+    _PyRustContext_SetAvailable(tstate, true);
+}
+
+void
+_PyRustContext_Leave(PyThreadState *tstate)
+{
+    _PyThreadStateImpl *state = (_PyThreadStateImpl *)tstate;
+
+    _PyRustContext_SetAvailable(tstate, false);
+    _Py_atomic_add_ssize(&state->rust_contexts, -1);
+}
+
+static inline void
+check_no_rust_contexts(PyThreadState *tstate)
+{
+    _PyThreadStateImpl *state = (_PyThreadStateImpl *)tstate;
+
+    if (_Py_atomic_load_ssize(&state->rust_contexts) != 0) {
+        Py_FatalError("cannot clear or delete a thread state "
+                      "protected by Rust");
+    }
+}
+#endif  // _PY_WITH_RUST
+
 
 //---------------------------------------------
 // The thread state used by PyGILState_Ensure()
@@ -1856,6 +1939,9 @@ clear_datastack(PyThreadState *tstate)
 void
 PyThreadState_Clear(PyThreadState *tstate)
 {
+#ifdef _PY_WITH_RUST
+    check_no_rust_contexts(tstate);
+#endif
     assert(tstate->_status.initialized && !tstate->_status.cleared);
     assert(current_fast_get()->interp == tstate->interp);
     // GH-126016: In the _interpreters module, KeyboardInterrupt exceptions
@@ -1994,6 +2080,9 @@ decrement_stoptheworld_countdown(struct _stoptheworld_state *stw);
 static void
 tstate_delete_common(PyThreadState *tstate, int release_gil, int is_unlinked)
 {
+#ifdef _PY_WITH_RUST
+    check_no_rust_contexts(tstate);
+#endif
     assert(tstate->_status.cleared && !tstate->_status.finalized);
     assert(!is_unlinked || !release_gil);
 
@@ -2114,6 +2203,9 @@ void
 _PyThreadState_DeleteCurrent(PyThreadState *tstate)
 {
     _Py_EnsureTstateNotNULL(tstate);
+#ifdef _PY_WITH_RUST
+    check_no_rust_contexts(tstate);
+#endif
 #ifdef Py_GIL_DISABLED
     _Py_qsbr_detach(((_PyThreadStateImpl *)tstate)->qsbr);
 #endif
@@ -2190,6 +2282,13 @@ _PyThreadState_DeleteList(PyThreadState *list, int is_after_fork)
     PyThreadState *p, *next;
     for (p = list; p; p = next) {
         next = p->next;
+#ifdef _PY_WITH_RUST
+        // Entries on vanished threads cannot resume in the child. Keep
+        // protection for suspended entries on the surviving thread.
+        if (is_after_fork && p->thread_id != current_fast_get()->thread_id) {
+            ((_PyThreadStateImpl *)p)->rust_contexts = 0;
+        }
+#endif
         PyThreadState_Clear(p);
         tstate_delete_common(p, /*release_gil=*/0, /*is_unlinked=*/1);
         if (is_after_fork) {
@@ -2460,6 +2559,21 @@ detach_thread(PyThreadState *tstate, int detached_state)
 void
 _PyThreadState_Detach(PyThreadState *tstate)
 {
+#ifdef _PY_WITH_RUST
+    if (_PyRustContext_IsAvailable()) {
+        Py_FatalError("cannot detach while a Rust ThreadContext is available");
+    }
+#endif
+    detach_thread(tstate, _Py_THREAD_DETACHED);
+}
+
+// A Rust ThreadContext can stay available while this thread waits.
+// _PyParkingLot_Park() runs no callbacks on this thread while detached
+// and reattaches the same state before returning.
+void
+_PyThreadState_DetachForPark(PyThreadState *tstate)
+{
+    assert(_PyThreadState_CheckConsistency(tstate));
     detach_thread(tstate, _Py_THREAD_DETACHED);
 }
 

@@ -1,6 +1,16 @@
 /* Public APIs */
 #include "Python.h"
 
+// Let Clang evaluate the module macros that bindgen cannot expand.
+static const uint32_t _Py_VERSION_HEX = PY_VERSION_HEX;
+static const uint32_t _Py_mod_exec = Py_mod_exec;
+static const uint32_t _Py_mod_multiple_interpreters =
+    Py_mod_multiple_interpreters;
+static const uint32_t _Py_mod_gil = Py_mod_gil;
+static const uintptr_t _Py_MOD_PER_INTERPRETER_GIL_SUPPORTED =
+    (uintptr_t)Py_MOD_PER_INTERPRETER_GIL_SUPPORTED;
+static const uintptr_t _Py_MOD_GIL_NOT_USED = (uintptr_t)Py_MOD_GIL_NOT_USED;
+
 // Misc
 
 // OS macros used in C, not necessary in Rust

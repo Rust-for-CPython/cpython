@@ -4785,12 +4785,14 @@ if test "x$CARGO_HOME" = "x"; then
   CARGO_HOME="$HOME/.cargo"
 fi
 AC_PATH_PROG([CARGO], [cargo], [no], [$PATH$PATH_SEPARATOR$CARGO_HOME/bin])
-if test "$CARGO" = "no"; then
+if test "$CARGO" = "no" || test ! -x "$CARGO"; then
+  CARGO=no
   HAVE_CARGO=no
   AC_MSG_RESULT([n/a])
-  AC_MSG_WARN([Could not find the cargo executable. It can be installed via rustup])
+  AC_MSG_WARN([Could not find the cargo executable. Skipping Rust modules.])
 else
   HAVE_CARGO=yes
+  AC_DEFINE([_PY_WITH_RUST], [1], [Define if building with Rust support.])
   if test "$Py_OPT" = 'true'; then
     CARGO_TARGET_DIR='release'
     CARGO_PROFILE='release'
@@ -9037,6 +9039,10 @@ PY_STDLIB_MOD([_testclinic], [test "$TEST_MODULES" = yes])
 PY_STDLIB_MOD([_testclinic_limited], [test "$TEST_MODULES" = yes])
 PY_STDLIB_MOD([_testlimitedcapi], [test "$TEST_MODULES" = yes])
 PY_STDLIB_MOD([_testinternalcapi], [test "$TEST_MODULES" = yes])
+PY_STDLIB_MOD([_testrustapi],
+    [test "$TEST_MODULES" = yes && test "$HAVE_CARGO" = yes &&
+     test "$MODULE_BUILDTYPE" = shared],
+    [test "$ac_cv_func_dlopen" = yes])
 PY_STDLIB_MOD([_testbuffer], [test "$TEST_MODULES" = yes])
 PY_STDLIB_MOD([_testimportmultiple], [test "$TEST_MODULES" = yes], [test "$ac_cv_func_dlopen" = yes])
 PY_STDLIB_MOD([_testmultiphase], [test "$TEST_MODULES" = yes], [test "$ac_cv_func_dlopen" = yes])

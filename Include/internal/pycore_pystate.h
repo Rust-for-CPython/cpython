@@ -143,6 +143,11 @@ extern void _PyThreadState_Attach(PyThreadState *tstate);
 // calls this function.
 extern void _PyThreadState_Detach(PyThreadState *tstate);
 
+// Detach the current thread state while _PyParkingLot_Park() waits.
+// The caller must reattach the same state before invoking a callback
+// or returning.
+extern void _PyThreadState_DetachForPark(PyThreadState *tstate);
+
 // Detaches the current thread to the "suspended" state if a stop-the-world
 // pause is in progress.
 //
@@ -386,6 +391,50 @@ PyAPI_FUNC(PyInterpreterState *) _PyInterpreterGuard_GetInterpreter(PyInterprete
 extern int _PyInterpreterGuard_TryAcquire(PyInterpreterState *interp,
                                           PyInterpreterGuard *guard);
 extern void _PyInterpreterGuard_Release(PyInterpreterGuard *guard);
+
+#ifdef _PY_WITH_RUST
+// All tstate arguments must refer to live thread states. Even a suspended
+// context protects its state against clearing and deletion. After fork,
+// the child discards protection only for threads that no longer exist.
+enum {
+    _Py_RUST_ENTRY_DENIED = -1,
+    _Py_RUST_ENTRY_GUARDED,
+    _Py_RUST_ENTRY_CLEANUP,
+};
+
+// May be queried even while detached. Only one context can be available
+// on this OS thread, across all interpreters. Other threads may run Python.
+// Parking and stop-the-world pauses can temporarily detach the state but
+// must restore it before Rust can use the context again.
+PyAPI_FUNC(bool) _PyRustContext_IsAvailable(void);
+
+// Call with the current attached state before acquiring a guard. An already
+// available context is a fatal error. This check runs no Python code and
+// leaves the exception indicator unchanged.
+//
+// _Py_RUST_ENTRY_GUARDED requires a live interpreter guard and a matching
+// PyThreadState_Ensure() token before entering Rust.
+//
+// _Py_RUST_ENTRY_CLEANUP permits entry without a guard or token only for
+// a synchronous callback on the finalizing thread state before
+// interpreter_clear() releases sysdict.
+//
+// _Py_RUST_ENTRY_DENIED means the caller must skip the callback.
+PyAPI_FUNC(int) _PyRustContext_GetEntryMode(PyThreadState *tstate);
+
+// Enter makes the context available and protects tstate until the matching
+// Leave. Both require the same attached state and the GIL if enabled.
+// Leave must run before releasing the token and guard or returning to the
+// finalizer.
+PyAPI_FUNC(void) _PyRustContext_Enter(PyThreadState *tstate);
+PyAPI_FUNC(void) _PyRustContext_Leave(PyThreadState *tstate);
+
+// Suspend (false) before detaching or allowing reentry. Resume (true) only
+// after restoring the original attachment. A repeated transition, a
+// different state, or a missing required GIL is fatal.
+PyAPI_FUNC(void) _PyRustContext_SetAvailable(PyThreadState *tstate,
+                                            bool available);
+#endif
 
 #ifdef __cplusplus
 }

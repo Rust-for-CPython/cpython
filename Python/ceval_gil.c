@@ -579,6 +579,14 @@ PyEval_AcquireLock(void)
 PyAPI_FUNC(void)
 PyEval_ReleaseLock(void)
 {
+#ifdef _PY_WITH_RUST
+    // This check is local to the calling OS thread. Suspending its Rust
+    // context allows it to release the GIL.
+    if (_PyRustContext_IsAvailable()) {
+        Py_FatalError("cannot release the GIL from a Rust callback "
+                      "without first suspending its ThreadContext");
+    }
+#endif
     PyThreadState *tstate = _PyThreadState_GET();
     /* This function must succeed when the current thread state is NULL.
        We therefore avoid PyThreadState_Get() which dumps a fatal error
@@ -1056,6 +1064,12 @@ _PyEval_MakePendingCalls(PyThreadState *tstate)
 int
 Py_MakePendingCalls(void)
 {
+#ifdef _PY_WITH_RUST
+    if (_PyRustContext_IsAvailable()) {
+        Py_FatalError("cannot run pending calls while a Rust ThreadContext "
+                      "is available");
+    }
+#endif
     _Py_AssertHoldsTstate();
 
     PyThreadState *tstate = _PyThreadState_GET();

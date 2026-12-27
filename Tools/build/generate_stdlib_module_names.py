@@ -43,6 +43,7 @@ IGNORE = {
     '_testinternalcapi',
     '_testlimitedcapi',
     '_testmultiphase',
+    '_testrustapi',
     '_testsinglephase',
     '_xxtestfuzz',
     'idlelib.idle_test',
