@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       # Intentionally use the latest stable Rust here
       # to get the latest clippy lints and cargo fmt.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
       - run: ./configure

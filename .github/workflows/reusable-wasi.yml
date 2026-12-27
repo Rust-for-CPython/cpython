@@ -47,7 +47,7 @@ jobs:
       with:
         python-version: '3.x'
     # wasm32-wasip3 has prebuilt std starting with Rust 1.100.
-    - uses: dtolnay/rust-toolchain@1.100.0
+    - uses: dtolnay/rust-toolchain@master
       with:
         toolchain: 1.100.0
         targets: wasm32-wasip3
