@@ -74,8 +74,7 @@ fn newest_clang_resource_dir() -> Option<PathBuf> {
         {
             // Resource dir: /usr/lib/llvm-<N>/lib/clang/<N>
             let resource_dir = entry.path().join("lib").join("clang").join(ver_str);
-            if resource_dir.join("include").is_dir()
-                && best.as_ref().map_or(true, |(v, _)| ver > *v)
+            if resource_dir.join("include").is_dir() && best.as_ref().is_none_or(|(v, _)| ver > *v)
             {
                 best = Some((ver, resource_dir));
             }
@@ -111,7 +110,7 @@ fn clang_resource_dir_from_libclang_path() -> Option<PathBuf> {
             if Some(ver) == libclang_major {
                 return Some(resource_dir);
             }
-            if best.as_ref().map_or(true, |(v, _)| ver > *v) {
+            if best.as_ref().is_none_or(|(v, _)| ver > *v) {
                 best = Some((ver, resource_dir));
             }
         }

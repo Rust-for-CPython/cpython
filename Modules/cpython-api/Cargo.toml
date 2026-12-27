@@ -8,9 +8,5 @@ publish = false
 [dependencies]
 cpython-sys = { path = "../cpython-sys" }
 
-[lints.rust]
-unsafe_op_in_unsafe_fn = "deny"
-
-[lints.clippy]
-undocumented_unsafe_blocks = "deny"
-missing_safety_doc = "deny"
+[lints]
+workspace = true

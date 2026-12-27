@@ -1,3 +1,9 @@
+#![allow(
+    clippy::print_stdout,
+    clippy::expect_used,
+    reason = "build helper emits cargo directives and aborts the build on invalid input"
+)]
+
 use std::env;
 
 /// Print necessary link arguments for the library depending on the build
@@ -62,10 +68,10 @@ pub fn print_linker_args() {
             if arg == "-L."
                 && let Some(ref dir) = builddir
             {
-                println!("cargo:rustc-cdylib-link-arg=-L{}", dir);
+                println!("cargo:rustc-cdylib-link-arg=-L{dir}");
                 continue;
             }
-            println!("cargo:rustc-cdylib-link-arg={}", arg);
+            println!("cargo:rustc-cdylib-link-arg={arg}");
         }
     }
 
