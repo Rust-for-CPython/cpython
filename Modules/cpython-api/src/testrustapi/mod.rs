@@ -13,6 +13,7 @@
 
 use cpython_sys as ffi;
 
+mod sync;
 mod thread_state;
 
 // TODO(emmatyping): once there is a safe method abstraction for the
@@ -21,7 +22,7 @@ mod thread_state;
 /// # Safety-usable invariant
 /// Each table ends with a null name. Its entries and strings are immutable
 /// and static, and each callback satisfies the Python method contract above.
-pub static METHOD_TABLES: &[&[ffi::PyMethodDef]] = &[thread_state::METHODS];
+pub static METHOD_TABLES: &[&[ffi::PyMethodDef]] = &[sync::METHODS, thread_state::METHODS];
 
 const fn method(
     name: &'static std::ffi::CStr,
