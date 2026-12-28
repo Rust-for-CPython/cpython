@@ -461,7 +461,7 @@ unsafe fn guards() -> isize {
 /// # Safety
 /// The caller must satisfy the [Python method contract](super) and `run`
 /// must follow its result and exception conventions.
-unsafe fn run_with_context(
+pub(super) unsafe fn run_with_context(
     run: impl for<'py> FnOnce(&mut ThreadContext<'py>) -> *mut ffi::PyObject,
 ) -> *mut ffi::PyObject {
     // SAFETY: The method contract permits Python execution. with_current

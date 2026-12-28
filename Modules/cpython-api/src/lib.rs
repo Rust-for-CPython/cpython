@@ -2,6 +2,7 @@
 
 mod interpreter;
 mod object;
+mod sync;
 mod thread_state;
 
 #[cfg(feature = "_testrustapi")]
@@ -9,4 +10,6 @@ mod thread_state;
 pub mod testrustapi;
 
 pub use object::PyAny;
+pub use sync::Mutex;
+pub use sync::MutexGuard;
 pub use thread_state::ThreadContext;

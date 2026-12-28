@@ -4,6 +4,7 @@ from textwrap import dedent
 
 from test import support
 from test.support import import_helper
+from test.support import threading_helper
 from test.support.script_helper import assert_python_failure, assert_python_ok
 
 
@@ -182,6 +183,42 @@ class ThreadContextTests(unittest.TestCase):
                 _, _, err = assert_python_failure(*args, '-c', code)
                 self.assertIn(b'Fatal Python error:', err)
                 self.assertIn(message, err)
+
+
+class MutexTests(unittest.TestCase):
+    def test_semantics(self):
+        _testrustapi.test_mutex_semantics()
+
+    @threading_helper.requires_working_threading()
+    def test_contention_with_gc(self):
+        # Waiters detach while blocked, so a holder that detaches or needs a
+        # stop-the-world pause (gc.collect) must never deadlock with them.
+        import gc
+        import threading
+
+        nthreads, iterations = 8, 200
+        start = _testrustapi.test_mutex_increment()
+        done = threading.Event()
+
+        def work():
+            for _ in range(iterations):
+                _testrustapi.test_mutex_increment()
+
+        def collect():
+            while not done.is_set():
+                gc.collect()
+
+        collector = threading.Thread(target=collect)
+        collector.start()
+        try:
+            workers = [threading.Thread(target=work) for _ in range(nthreads)]
+            with threading_helper.start_threads(workers):
+                pass
+        finally:
+            done.set()
+            collector.join()
+        self.assertEqual(_testrustapi.test_mutex_increment(),
+                         start + nthreads * iterations + 1)
 
 
 if __name__ == '__main__':
